@@ -9,7 +9,7 @@
 #             This is what folds in Dependabot auto-merges, whose GITHUB_TOKEN
 #             merges cannot fire push workflows (anti-recursion rule).
 #   verify  — optional: the caller's test/typecheck gate, run before anything builds.
-#   deploy  — auth (keyless WIF) → pre_deploy hook → build → deploy a candidate
+#   deploy  — auth (keyless WIF) → build → pre_deploy hook → deploy a candidate
 #             revision with --no-traffic → smoke-check it on its own tagged URL →
 #             optional candidate_check hook → promote → verify prod → on failure
 #             roll traffic back to the revision that held it → move the
@@ -18,6 +18,14 @@
 # A broken build therefore never serves a request, and the 6-hourly retry of a
 # broken main is harmless. The rollback target is the revision holding traffic,
 # never latestReadyRevisionName (which after a failed candidate is the broken one).
+#
+# The pre_deploy hook (a schema sync, typically) runs after the image is built and
+# before the candidate exists (until 2026-11-30 it ran before the build, and a failed
+# build left the schema changed under the old code). A failed build now changes
+# nothing; a failed hook stops the run with no candidate and traffic untouched, and
+# the image it leaves in the registry is referenced by no revision. The revision
+# holding traffic keeps serving until the promote step, so whatever the hook changes
+# must be something the old code can run against.
 #
 # Caller contract: GET {app_url}/api/version → {"data":{"commit":"<short-sha>"}}
 # read from the COMMIT_SHA env var this workflow stamps.
@@ -73,7 +81,7 @@ on:
         type: string
         default: ""
       pre_deploy:
-        description: Shell run after auth, before build (schema sync etc). PROJECT/REGION/SERVICE/IMAGE/APP_URL are in env.
+        description: Shell run after the image is built, before the candidate is deployed (schema sync etc). Non-zero = no candidate, traffic untouched. PROJECT/REGION/SERVICE/IMAGE/APP_URL are in env.
         type: string
         default: ""
       candidate_check:
@@ -147,10 +155,6 @@ jobs:
 
       - uses: google-github-actions/setup-gcloud@v3
 
-      - name: Pre-deploy hook
-        if: inputs.pre_deploy != ''
-        run: ${{ inputs.pre_deploy }}
-
       - name: Record the revision holding traffic (rollback target)
         id: prev
         run: |
@@ -189,6 +193,14 @@ jobs:
           # Cloud Build path tags :<short-sha> directly; make the docker path match so
           # the deploy step below is one line for both.
           gcloud artifacts docker tags add "$IMAGE:$GITHUB_SHA" "$IMAGE:${GITHUB_SHA::7}" --quiet
+
+      # After the build, not before it: a build that fails must not have changed the
+      # database already. Still before the candidate, so new code never starts ahead of
+      # its schema. A failure here ends the run: every later step is skipped (the tag
+      # cleanup below runs only when a candidate was deployed), so traffic is untouched.
+      - name: Pre-deploy hook
+        if: inputs.pre_deploy != ''
+        run: ${{ inputs.pre_deploy }}
 
       - name: Deploy candidate revision (no traffic)
         id: candidate
