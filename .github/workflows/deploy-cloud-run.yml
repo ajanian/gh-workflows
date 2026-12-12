@@ -1,11 +1,15 @@
 # Reusable: build + deploy a Cloud Run service with a no-traffic candidate.
 #
 # Called from each repo's deploy.yml stub. The stub owns the triggers (push to
-# main, 6-hourly drift cron, dispatch), the concurrency group and permissions;
+# main, 6-hourly drift cron, a `drift-check` repository_dispatch, manual dispatch),
+# the concurrency group and permissions;
 # this file owns the behaviour, so a fix here reaches every caller on its next run.
 #
 # Flow:
-#   drift   — on the cron only: skip when prod's /api/version already equals main.
+#   drift   — on the cron or a `drift-check` repository_dispatch: skip when prod's
+#             /api/version already equals main. The dispatch is the same check sent
+#             every 6h from the Studio (command-center/scripts/deploy-kick.sh),
+#             because GitHub had throttled `schedule` to ~1 run a day by Dec 2026.
 #             This is what folds in Dependabot auto-merges, whose GITHUB_TOKEN
 #             merges cannot fire push workflows (anti-recursion rule).
 #   verify  — optional: the caller's test/typecheck gate, run before anything builds.
@@ -104,10 +108,10 @@ jobs:
     outputs:
       skip: ${{ steps.check.outputs.skip }}
     steps:
-      - name: Compare prod commit to main (scheduled runs only)
+      - name: Compare prod commit to main (scheduled / drift-check runs only)
         id: check
         run: |
-          if [ "${{ github.event_name }}" = "schedule" ]; then
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event_name }}" = "repository_dispatch" ]; then
             RUNNING=$(curl -s --max-time 20 "$APP_URL/api/version" | python3 -c "import json,sys; print(json.load(sys.stdin)['data']['commit'])" 2>/dev/null || echo unknown)
             if [ "$RUNNING" = "${GITHUB_SHA::7}" ]; then
               echo "Prod already at ${GITHUB_SHA::7} — nothing to do."

@@ -15,7 +15,9 @@
 #                    workflow that never runs cannot report anything. Every
 #                    Deploy completion pings `<repo>-deploy` (`/fail` on
 #                    non-success); healthchecks pages when the pings stop.
-#                    Period 6h, grace 1h, matching the drift cron.
+#                    Period 6h, grace 8h. The drift check is sent 6-hourly by
+#                    a `drift-check` repository_dispatch from the Studio, with
+#                    the (throttled) cron as backup.
 #
 # What it cannot see: itself. A missing secret or revoked webhook fails THIS run
 # (red in the Actions tab) but sends nothing — healthchecks is the backstop.
@@ -89,6 +91,6 @@ jobs:
                    --data-raw "$CONCLUSION $RUN_URL" "$URL")
           case "$CODE" in
             200) echo "healthchecks: $SLUG ← $CONCLUSION" ;;
-            404) echo "::error::healthchecks slug '$SLUG' does not exist — create it (period 6h, grace 1h)"; exit 1 ;;
+            404) echo "::error::healthchecks slug '$SLUG' does not exist — create it (period 6h, grace 8h)"; exit 1 ;;
             *)   echo "::error::healthchecks returned HTTP $CODE for '$SLUG'"; exit 1 ;;
           esac
