@@ -13,7 +13,7 @@
 #   healthchecks   — the Deploy schedule stopped running. GitHub disables
 #                    `schedule` after 60 days without repo activity, and a
 #                    workflow that never runs cannot report anything. Every
-#                    Deploy completion pings `<repo>-deploy` (`/fail` on
+#                    Deploy completion pings `<repo>-deploy`, lowercased (`/fail` on
 #                    non-success); healthchecks pages when the pings stop.
 #                    Period 6h, grace 8h. The drift check is sent 6-hourly by
 #                    a `drift-check` repository_dispatch from the Studio, with
@@ -82,7 +82,9 @@ jobs:
           HC_PING_KEY: ${{ secrets.HC_PING_KEY }}
         run: |
           [ -n "$HC_PING_KEY" ] || { echo "::error::HC_PING_KEY secret is not set"; exit 1; }
-          SLUG="${REPO#*/}-deploy"
+          # Lowercased: healthchecks slugs are [a-z0-9_-] only. An uppercase letter
+          # in the ping URL is a 400 "invalid url format", whatever checks exist.
+          SLUG="$(printf '%s' "${REPO#*/}" | tr '[:upper:]' '[:lower:]')-deploy"
           URL="https://hc-ping.com/$HC_PING_KEY/$SLUG"
           [ "$CONCLUSION" = success ] || URL="$URL/fail"
           # No ?create=1: a typo'd slug must 404 here, not silently mint a check
